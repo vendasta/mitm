@@ -29,10 +29,6 @@ var (
 	nettest = flag.Bool("nettest", false, "run tests over network")
 )
 
-func init() {
-	flag.Parse()
-}
-
 var (
 	caCert = MustAsset("cert.pem")
 	caKey  = MustAsset("key.pem")

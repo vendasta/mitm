@@ -23,15 +23,34 @@ func genKeyPair() (*rsa.PrivateKey, error) {
 	return rsa.GenerateKey(rand.Reader, 2048)
 }
 
+// serialLimit bounds random certificate serial numbers to 128 bits.
+var serialLimit = new(big.Int).Lsh(big.NewInt(1), 128)
+
+// newSerial returns a random positive serial number. RFC 5280 requires serials
+// to be positive and at most 20 octets, and x509.CreateCertificate rejects
+// negative ones since Go 1.19.
+func newSerial() (*big.Int, error) {
+	n, err := rand.Int(rand.Reader, serialLimit)
+	if err != nil {
+		return nil, err
+	}
+	// rand.Int can return 0, which is not a valid serial.
+	return n.Add(n, big.NewInt(1)), nil
+}
+
 func GenCA(name string) (certPEM, keyPEM []byte, err error) {
 	key, err := genKeyPair()
+	if err != nil {
+		return
+	}
+	serial, err := newSerial()
 	if err != nil {
 		return
 	}
 
 	now := time.Now().UTC().Add(time.Duration(-48) * time.Hour)
 	tmpl := &x509.Certificate{
-		SerialNumber:          big.NewInt(time.Now().UnixNano() * 1000),
+		SerialNumber:          serial,
 		Subject:               pkix.Name{Organization: []string{name}, CommonName: name},
 		NotBefore:             now,
 		NotAfter:              now.Add(caMaxAge),
@@ -59,9 +78,13 @@ func GenCA(name string) (certPEM, keyPEM []byte, err error) {
 
 // GenerateCert generates a leaf cert from ca.
 func GenerateCert(ca *tls.Certificate, hosts ...string) (*tls.Certificate, error) {
+	serial, err := newSerial()
+	if err != nil {
+		return nil, err
+	}
 	now := time.Now().UTC().Add(time.Duration(-48) * time.Hour)
 	template := &x509.Certificate{
-		SerialNumber: big.NewInt(time.Now().UnixNano() * 1000),
+		SerialNumber: serial,
 		Subject:      pkix.Name{CommonName: hosts[0]},
 		NotBefore:    now,
 		NotAfter:     now.Add(leafMaxAge),
