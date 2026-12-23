@@ -105,6 +105,15 @@ type Proxy struct {
 	// director defaults to HTTPDirector, but for transparent TLS
 	// proxies it should be set to HTTPSDirector.
 	Director func(*http.Request)
+
+	// Dialer, if set, opens every upstream connection for CONNECT requests. Its Control can refuse a destination
+	// after DNS, so a public name that resolves to an internal address is still refused. It does not apply to
+	// other requests: to restrict every destination, set Transport as well.
+	Dialer *net.Dialer
+
+	// Transport, if set, sends every non-CONNECT request upstream, including https requests in transparent mode.
+	// Defaults to http.DefaultTransport, which does not use Dialer.
+	Transport http.RoundTripper
 }
 
 var (
@@ -118,6 +127,7 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	if req.Method != "CONNECT" {
 		rp := &httputil.ReverseProxy{
 			Director:      p.Director,
+			Transport:     p.Transport,
 			FlushInterval: p.FlushInterval,
 		}
 		if rp.Director == nil {
@@ -162,7 +172,8 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	cc, err := p.tlsDial(req.Host, sc.ServerName)
 	if err != nil {
 		log.Println("tlsDial:", err)
-		io.WriteString(cn, noUpstreamHeader)
+		// The client has finished its TLS handshake with sc, so the 503 has to go inside it.
+		io.WriteString(sc, noUpstreamHeader)
 		return
 	}
 	p.proxyMITM(sc, cc)
@@ -174,7 +185,11 @@ func (p *Proxy) tlsDial(addr, serverName string) (net.Conn, error) {
 		*conf = *p.TLSClientConfig
 	}
 	conf.ServerName = serverName
-	return tls.Dial("tcp", addr, conf)
+	dialer := p.Dialer
+	if dialer == nil {
+		dialer = new(net.Dialer)
+	}
+	return tls.DialWithDialer(dialer, "tcp", addr, conf)
 }
 
 func (p *Proxy) proxyMITM(upstream, downstream net.Conn) {
