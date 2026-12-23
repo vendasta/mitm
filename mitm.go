@@ -107,10 +107,12 @@ type Proxy struct {
 	Director func(*http.Request)
 
 	// Dialer, if set, opens every upstream connection for CONNECT requests. Its Control can refuse a destination
-	// after DNS, so a public name that resolves to an internal address is still refused.
+	// after DNS, so a public name that resolves to an internal address is still refused. It does not apply to
+	// other requests: to restrict every destination, set Transport as well.
 	Dialer *net.Dialer
 
-	// Transport, if set, sends plain HTTP requests upstream. Defaults to http.DefaultTransport.
+	// Transport, if set, sends every non-CONNECT request upstream, including https requests in transparent mode.
+	// Defaults to http.DefaultTransport, which does not use Dialer.
 	Transport http.RoundTripper
 }
 
@@ -170,7 +172,8 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	cc, err := p.tlsDial(req.Host, sc.ServerName)
 	if err != nil {
 		log.Println("tlsDial:", err)
-		io.WriteString(cn, noUpstreamHeader)
+		// The client has finished its TLS handshake with sc, so the 503 has to go inside it.
+		io.WriteString(sc, noUpstreamHeader)
 		return
 	}
 	p.proxyMITM(sc, cc)
